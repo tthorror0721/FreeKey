@@ -30,27 +30,15 @@ class MainActivity : AppCompatActivity() {
         rootDetectButton = findViewById(R.id.rootDetectButton)
         remapButton = findViewById(R.id.remapButton)
 
+        // Title with version
+        findViewById<TextView>(R.id.titleText).text = "FreeKey 按键助手 v1.2"
+
         detectButton.setOnClickListener {
-            statusText.text = "请按下要检测的按键..."
-            detectButton.isEnabled = false
-            rootDetectButton.isEnabled = false
+            startStandardDetection()
         }
 
         rootDetectButton.setOnClickListener {
-            statusText.text = "深度检测中... 请按下任意实体按键"
-            detectButton.isEnabled = false
-            rootDetectButton.isEnabled = false
-            
-            RootKeyDetector.startDetection(object : RootKeyDetector.OnKeyDetectedListener {
-                override fun onKeyDetected(scanCode: Int) {
-                    runOnUiThread {
-                        lastScanCode = scanCode
-                        statusText.text = "深度检测到按键:\nScanCode: $lastScanCode\n(此方式无法检测 KeyCode 名)"
-                        detectButton.isEnabled = true
-                        rootDetectButton.isEnabled = true
-                    }
-                }
-            })
+            startDeepDetection()
         }
 
         remapButton.setOnClickListener {
@@ -65,45 +53,90 @@ class MainActivity : AppCompatActivity() {
             }
         }
         
-        checkRoot()
+        checkRootAndEnableAccessibility()
     }
 
-    private fun checkRoot() {
+    private fun checkRootAndEnableAccessibility() {
         Thread {
             val available = RootUtils.isRootAvailable()
-            runOnUiThread {
-                if (!available) {
+            if (available) {
+                // Auto enable accessibility service via Root
+                val serviceName = "${packageName}/com.TTHorror.freekey.KeyInterceptorService"
+                RootUtils.executeCommand("settings put secure enabled_accessibility_services $serviceName")
+                RootUtils.executeCommand("settings put secure accessibility_enabled 1")
+                
+                runOnUiThread {
+                    AlertDialog.Builder(this)
+                        .setTitle("环境检查")
+                        .setMessage("Root 权限已就绪，拦截服务已自动启用。\n您可以开始修改按键了。")
+                        .setPositiveButton("开启探索", null)
+                        .show()
+                }
+            } else {
+                runOnUiThread {
                     statusText.text = "错误: 未获取 Root 权限"
                     AlertDialog.Builder(this)
                         .setTitle("权限请求")
-                        .setMessage("未检测到 Root 权限。本软件需要 Root 权限来修改系统按键映射文件，请在权限管理软件（如 Magisk/SuperSU）中授予权限后重试。")
+                        .setMessage("未检测到 Root 权限。本软件需要 Root 权限来修改系统按键映射文件及自动启用拦截服务。")
                         .setPositiveButton("确定", null)
                         .setCancelable(false)
-                        .show()
-                } else {
-                    // Root available, we could show a dialog, but maybe a small status update is enough.
-                    // To follow the user's request strictly:
-                    AlertDialog.Builder(this)
-                        .setTitle("环境检查")
-                        .setMessage("Root 权限已就绪，您可以开始修改按键了。")
-                        .setPositiveButton("开启探索", null)
                         .show()
                 }
             }
         }.start()
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (!detectButton.isEnabled && event != null) {
-            lastKeyCode = keyCode
-            lastScanCode = event.scanCode
-            val keyName = KeyEvent.keyCodeToString(keyCode)
-            statusText.text = "检测到按键:\nName: $keyName\nKeyCode: $keyCode\nScanCode: $lastScanCode"
-            detectButton.isEnabled = true
-            rootDetectButton.isEnabled = true
+    private fun startStandardDetection() {
+        statusText.text = "普通检测中... 按下按键将被拦截并识别"
+        detectButton.isEnabled = false
+        rootDetectButton.isEnabled = false
+        
+        KeyInterceptorService.isDetecting = true
+        KeyInterceptorService.onKeyIntercepted = { keyCode, scanCode ->
+            runOnUiThread {
+                lastKeyCode = keyCode
+                lastScanCode = scanCode
+                val keyName = KeyEvent.keyCodeToString(keyCode)
+                statusText.text = "检测到按键 (已拦截原效果):\nName: $keyName\nKeyCode: $keyCode\nScanCode: $lastScanCode"
+                KeyInterceptorService.isDetecting = false
+                detectButton.isEnabled = true
+                rootDetectButton.isEnabled = true
+            }
+        }
+    }
+
+    private fun startDeepDetection() {
+        statusText.text = "深度检测中 (Root)... 请按下任意实体按键"
+        detectButton.isEnabled = false
+        rootDetectButton.isEnabled = false
+        
+        RootKeyDetector.startDetection(object : RootKeyDetector.OnKeyDetectedListener {
+            override fun onKeyDetected(scanCode: Int) {
+                runOnUiThread {
+                    lastScanCode = scanCode
+                    statusText.text = "深度检测到按键:\nScanCode: $lastScanCode\n(深度模式无法拦截原效果，仅供备用)"
+                    detectButton.isEnabled = true
+                    rootDetectButton.isEnabled = true
+                }
+            }
+        })
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Even if accessibility is not enabled, we try to block locally
+        if (KeyInterceptorService.isDetecting) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                lastKeyCode = event.keyCode
+                lastScanCode = event.scanCode
+                val keyName = KeyEvent.keyCodeToString(lastKeyCode)
+                statusText.text = "检测到按键 (已拦截):\nName: $keyName\nKeyCode: $lastKeyCode\nScanCode: $lastScanCode"
+                KeyInterceptorService.isDetecting = false
+                detectButton.isEnabled = true
+                rootDetectButton.isEnabled = true
+            }
             return true
         }
-        return super.onKeyDown(keyCode, event)
+        return super.dispatchKeyEvent(event)
     }
 
     private fun showRemapDialog() {
@@ -155,7 +188,6 @@ class MainActivity : AppCompatActivity() {
                 if (selectedMapping.first == "LAUNCH_SPECIFIED_APP") {
                     showAppSelectionDialog(lastScanCode)
                 } else {
-                    // 增加确认步骤
                     AlertDialog.Builder(this)
                         .setTitle("确认修改")
                         .setMessage("您确定要将按键扫描码 $lastScanCode 映射为：\n【${selectedMapping.second}】吗？")
@@ -176,7 +208,6 @@ class MainActivity : AppCompatActivity() {
         intent.addCategory(Intent.CATEGORY_LAUNCHER)
         val resolveInfos = pm.queryIntentActivities(intent, 0)
         
-        // Sort apps by name
         resolveInfos.sortWith(Comparator { a, b ->
             a.loadLabel(pm).toString().compareTo(b.loadLabel(pm).toString(), ignoreCase = true)
         })
@@ -253,5 +284,6 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         RootKeyDetector.stopDetection()
+        KeyInterceptorService.isDetecting = false
     }
 }

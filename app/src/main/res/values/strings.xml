@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">FreeKey</string>
+    <string name="accessibility_description">用于监听和拦截实体按键，实现重映射功能。</string>
 </resources>
