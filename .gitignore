@@ -1,0 +1,38 @@
+# Build artifacts
+/build
+.gradle
+.artifacts/
+/captures
+.externalNativeBuild
+.cxx
+*.apk
+*.ap_
+*.dex
+*.class
+
+# IDE files
+.idea/
+*.iml
+*.iws
+*.ipr
+.project
+.classpath
+.settings/
+
+# Local configuration
+local.properties
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# Log files
+*.log
+
+# Keystore files (NEVER upload your signing keys)
+*.jks
+*.keystore
+*.p12
+
+# Map files
+*.map
