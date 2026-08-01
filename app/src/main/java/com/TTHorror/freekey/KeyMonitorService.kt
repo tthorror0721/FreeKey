@@ -71,11 +71,14 @@ class KeyMonitorService : Service() {
                         val value = parts[3]
 
                         if (type == "0001" && value == "00000001") { // EV_KEY Down
-                            val scanCode = code.toInt(16)
-                            val targetScanCode = prefs.getInt("launch_app_scancode", -1)
-                            
-                            if (scanCode == targetScanCode) {
-                                launchApp()
+                            // 检查是否正在处于检测按键模式，如果是，则不执行快捷启动，避免干扰检测
+                            if (!KeyInterceptorService.isDetecting) {
+                                val scanCode = code.toInt(16)
+                                val targetScanCode = prefs.getInt("launch_app_scancode", -1)
+                                
+                                if (scanCode == targetScanCode) {
+                                    launchApp()
+                                }
                             }
                         }
                     }

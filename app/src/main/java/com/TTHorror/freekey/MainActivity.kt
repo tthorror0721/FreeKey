@@ -31,7 +31,7 @@ class MainActivity : AppCompatActivity() {
         remapButton = findViewById(R.id.remapButton)
 
         // Title with version
-        findViewById<TextView>(R.id.titleText).text = "FreeKey 按键助手 v1.2"
+        findViewById<TextView>(R.id.titleText).text = "FreeKey 按键助手 v1.3"
 
         detectButton.setOnClickListener {
             startStandardDetection()
@@ -91,6 +91,16 @@ class MainActivity : AppCompatActivity() {
         detectButton.isEnabled = false
         rootDetectButton.isEnabled = false
         
+        // 1. 停止后台监控服务，防止触发已设置的快捷启动
+        stopKeyMonitorService()
+        
+        // 2. 固定应用，防止系统级按键触发（如 HOME/BACK）
+        try {
+            startLockTask()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        
         KeyInterceptorService.isDetecting = true
         KeyInterceptorService.onKeyIntercepted = { keyCode, scanCode ->
             runOnUiThread {
@@ -98,9 +108,8 @@ class MainActivity : AppCompatActivity() {
                 lastScanCode = scanCode
                 val keyName = KeyEvent.keyCodeToString(keyCode)
                 statusText.text = "检测到按键 (已拦截原效果):\nName: $keyName\nKeyCode: $keyCode\nScanCode: $lastScanCode"
-                KeyInterceptorService.isDetecting = false
-                detectButton.isEnabled = true
-                rootDetectButton.isEnabled = true
+                
+                stopDetectionAndRestore()
             }
         }
     }
@@ -110,29 +119,75 @@ class MainActivity : AppCompatActivity() {
         detectButton.isEnabled = false
         rootDetectButton.isEnabled = false
         
+        stopKeyMonitorService()
+        
+        // 开启全局拦截标志位
+        KeyInterceptorService.isDetecting = true
+        
+        try {
+            startLockTask()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        
         RootKeyDetector.startDetection(object : RootKeyDetector.OnKeyDetectedListener {
             override fun onKeyDetected(scanCode: Int) {
                 runOnUiThread {
                     lastScanCode = scanCode
-                    statusText.text = "深度检测到按键:\nScanCode: $lastScanCode\n(深度模式无法拦截原效果，仅供备用)"
-                    detectButton.isEnabled = true
-                    rootDetectButton.isEnabled = true
+                    statusText.text = "深度检测到按键:\nScanCode: $lastScanCode\n(深度模式通过底层监听，已尝试抑制干扰)"
+                    
+                    stopDetectionAndRestore()
                 }
             }
         })
     }
 
+    private fun stopDetectionAndRestore() {
+        KeyInterceptorService.isDetecting = false
+        
+        // 延迟解除固定屏幕和恢复服务，给系统事件流一点缓冲时间
+        // 防止解除的一瞬间，系统仍然响应了按键的残留效果
+        statusText.postDelayed({
+            try {
+                stopLockTask()
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+            
+            // 重新恢复后台监控服务（如果之前已启用）
+            val prefs = getSharedPreferences("mappings", Context.MODE_PRIVATE)
+            if (prefs.getInt("launch_app_scancode", -1) != -1) {
+                startKeyMonitorService()
+            }
+            
+            detectButton.isEnabled = true
+            rootDetectButton.isEnabled = true
+        }, 500) // 延迟 500ms
+    }
+
+    private fun stopKeyMonitorService() {
+        val intent = Intent(this, KeyMonitorService::class.java)
+        stopService(intent)
+    }
+
+    private fun startKeyMonitorService() {
+        val intent = Intent(this, KeyMonitorService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent)
+        } else {
+            startService(intent)
+        }
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // Even if accessibility is not enabled, we try to block locally
         if (KeyInterceptorService.isDetecting) {
             if (event.action == KeyEvent.ACTION_DOWN) {
                 lastKeyCode = event.keyCode
                 lastScanCode = event.scanCode
                 val keyName = KeyEvent.keyCodeToString(lastKeyCode)
                 statusText.text = "检测到按键 (已拦截):\nName: $keyName\nKeyCode: $lastKeyCode\nScanCode: $lastScanCode"
-                KeyInterceptorService.isDetecting = false
-                detectButton.isEnabled = true
-                rootDetectButton.isEnabled = true
+                
+                stopDetectionAndRestore()
             }
             return true
         }
